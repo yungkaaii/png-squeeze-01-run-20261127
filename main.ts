@@ -32,12 +32,16 @@ function crc32(buf, off, len) {
 }
 
 // -------------------------------------------------------------- Adler-32
+// Deferred modulo (the standard NMAX=5552 bound): a and b stay exact in
+// 32-bit ints for a whole chunk, so the per-byte divisions disappear.
 function adler32(buf) {
   let a = 1, b = 0;
   const MOD = 65521;
-  for (let i = 0; i < buf.length; i++) {
-    a = (a + buf[i]) % MOD;
-    b = (b + a) % MOD;
+  let p = 0;
+  while (p < buf.length) {
+    const end = Math.min(buf.length, p + 5552);
+    for (; p < end; p++) { a += buf[p]; b += a; }
+    a %= MOD; b %= MOD;
   }
   return ((b << 16) | a) >>> 0;
 }
@@ -839,9 +843,18 @@ function squeeze(rgba, width, height) {
   const chunks = chunkBytes(best.form);
   let stream = null;
   let bytes = best.bytes;
-  // zlib level 9 on the same filtered data.
-  const z9 = deflateSync(best.data, { level: 9, memLevel: 9 });
-  if (z9.length + chunks < bytes) { stream = z9; bytes = z9.length + chunks; }
+  // zlib level 9 on the same filtered data, in three settings: the
+  // default, memLevel 8 (a smaller hash table picks different matches and
+  // sometimes wins), and the filtered-data strategy (helps photo-like
+  // rows). Keep the smallest stream of these and the optimal-parse one.
+  for (const opts of [
+    { level: 9, memLevel: 9 },
+    { level: 9, memLevel: 8 },
+    { level: 9, memLevel: 9, strategy: zc.Z_FILTERED },
+  ]) {
+    const z = deflateSync(best.data, opts);
+    if (z.length + chunks < bytes) { stream = z; bytes = z.length + chunks; }
+  }
   // Optimal-parse deflate on the same filtered data.
   const opt = optDeflate(best.data);
   if (opt.length + chunks < bytes) { stream = opt; bytes = opt.length + chunks; }
